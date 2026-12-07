@@ -1,60 +1,57 @@
 #include "imgui_resources.hpp"
-#include <boost/regex.h>
 #include "../connection.cpp"
 #include "../resources.h"
-#include <queue>
+
+#include <mutex>
 
 struct ChatWindow
 {
 private:
     std::string InputBuf;
     std::string addressBuf;
+    std::string portBuf;
     std::vector<std::string> Logs;
-    bool AutoScroll;
-    bool ScrollToBottom;
+    bool AutoScroll = true;
+    bool ScrollToBottom = false;
 
     std::thread mThrContext;
 
     networking::Connection mConnection;
-    std::string mRemoteAddress;
-    u_short mRemotePort = DEFAULT_PORT;
-
     GLFWwindow* mWindow = nullptr;
 
-    std::queue<networking::Message> messageQueue;
-
-
 public:
-    ChatWindow(boost::asio::io_context& aContext, const u_short &port, GLFWwindow* aWindow ) : mConnection(aContext, port, messageQueue),
-    mWindow(aWindow)
+    ChatWindow(boost::asio::io_context& aContext, u_short aLocalPort, GLFWwindow* aWindow, bool aIPv6)
+    : mConnection(aContext, aLocalPort, aIPv6),
+      mWindow(aWindow)
     {
-        AutoScroll = true;
-        ScrollToBottom = false;
         AddLog("Welcome to p2p Chat!");
-        InputBuf.clear();
+        AddLog("listening on port " + std::to_string(mConnection.localPort()));
+        AddLog("type the peer address and press Enter to connect");
+        addressBuf.clear();
+        portBuf = std::to_string(DEFAULT_PORT);
 
         mThrContext = std::thread([&aContext](){ aContext.run(); });
     }
+
     ~ChatWindow()
     {
         mThrContext.join();
     }
 
-    void AddLog(std::string aLog)
+    void AddLog(const std::string& akLog)
     {
-        Logs.push_back(aLog);
+        Logs.push_back(akLog);
     }
 
     void Draw(const char* title, bool* p_open)
     {
-
-
-        if(!messageQueue.empty()){
-            networking::Message msg = messageQueue.front();
-            char buffer[MAX_MESSAGE_SIZE];
-            msg.read(buffer);
-            AddLog(mRemoteAddress + ": " + std::string(buffer));
-            messageQueue.pop();
+        for (const networking::Incoming& incoming : mConnection.drain()) {
+            if (incoming.msg.header.id == MessageType::eStatus) {
+                AddLog("* " + incoming.msg.text());
+            } else {
+                AddLog(incoming.from + ": " + incoming.msg.text());
+            }
+            ScrollToBottom = true;
         }
 
         int width, height;
@@ -62,43 +59,52 @@ public:
 
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImVec2(width, height));
-        if (!ImGui::Begin(title, p_open, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar ))
+        if (!ImGui::Begin(title, p_open, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar))
         {
             ImGui::End();
             return;
         }
-
-        // TODO: display items starting from the bottom
 
         if (ImGui::BeginPopup("Options"))
         {
             ImGui::Checkbox("Auto-scroll", &AutoScroll);
             ImGui::EndPopup();
         }
-
-        // Options, Filter
         if (ImGui::Button("Options"))
             ImGui::OpenPopup("Options");
 
-        ImGuiInputTextFlags address_text_flags = ImGuiInputTextFlags_EnterReturnsTrue;
-        if(ImGui::InputText("Address", &addressBuf, address_text_flags))
-        {
-            mRemoteAddress = addressBuf.c_str();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(260.0f);
+        const ImGuiInputTextFlags kAddressFlags = ImGuiInputTextFlags_EnterReturnsTrue;
+        const bool kAddressSubmitted = ImGui::InputText("Peer", &addressBuf, kAddressFlags);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80.0f);
+        const bool kPortSubmitted = ImGui::InputText("Port", &portBuf, kAddressFlags);
+
+        if (kAddressSubmitted || kPortSubmitted) {
+            try {
+                const int kPort = std::stoi(portBuf);
+                if (kPort <= 0 || kPort > 65535) {
+                    AddLog("* port must be 1-65535");
+                } else if (addressBuf.empty()) {
+                    AddLog("* enter a peer address first");
+                } else {
+                    mConnection.setPeer(addressBuf, static_cast<u_short>(kPort));
+                }
+            } catch (const std::exception&) {
+                AddLog("* port is not a number");
+            }
+            ScrollToBottom = true;
         }
 
         ImGui::Separator();
 
-        // Reserve enough left-over height for 1 separator + 1 input text
         const float footer_height_to_reserve = ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("ScrollingRegion", ImVec2(0, -footer_height_to_reserve), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar))
         {
-
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 1)); // Tighten spacing
-            for (std::string log : Logs)
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 1));
+            for (const std::string& log : Logs)
             {
-                ImVec4 color;
-                bool has_color = false;
-
                 ImGui::TextUnformatted(log.c_str());
             }
 
@@ -111,14 +117,12 @@ public:
         ImGui::EndChild();
         ImGui::Separator();
 
-        // Command-line
         bool reclaim_focus = false;
-        ImGuiInputTextFlags input_text_flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_EscapeClearsAll | ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackHistory;
+        const ImGuiInputTextFlags input_text_flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_EscapeClearsAll;
         if (ImGui::InputText("Input", &InputBuf, input_text_flags))
         {
-            std::string s = InputBuf;
-            if (s.length() > 0){
-                Send(s);
+            if (!InputBuf.empty()) {
+                Send(InputBuf);
             }
             reclaim_focus = true;
             InputBuf.clear();
@@ -131,31 +135,16 @@ public:
         ImGui::End();
     }
 
-    void Send(std::string akMsg)
+    void Send(const std::string& akMsg)
     {
-        AddLog("me: "+ akMsg);
-
-        try{
-            std::string message;
-            message = akMsg;
-
-            networking::Message msg;
-            msg.header.id = MessageType::eText;
-            msg.header.session_type = SessionType::eDisabled;
-            std::array<char, MAX_MESSAGE_SIZE> buffer = {0};
-            std::copy(message.begin(), message.end(), buffer.data());
-            msg.add(buffer);
-            mConnection.sendMessage(mRemoteAddress, mRemotePort, msg);
-
-        }
-        catch (std::exception& e)
-        {
-            AddLog(e.what());
+        if (!mConnection.hasPeer()) {
+            AddLog("* no peer yet, set the peer address above");
+            ScrollToBottom = true;
+            return;
         }
 
+        mConnection.sendText(akMsg);
+        AddLog("me: " + akMsg);
         ScrollToBottom = true;
     }
-
-
-
 };

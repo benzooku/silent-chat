@@ -39,12 +39,10 @@ set(IMGUI_SOURCES
     imgui/misc/cpp/imgui_stdlib.h
 )
 
+# main.cpp #includes the networking .cpp files directly. Compiling them here as
+# well would define every class in two translation units.
 set(SOURCES
     src/main.cpp
-    src/connection.cpp
-    src/session.cpp
-    src/handler.cpp
-    src/message.cpp
 )
 
 
@@ -72,3 +70,8 @@ target_link_libraries(p2p_client
 
 
 set_property(TARGET p2p_client PROPERTY CXX_STANDARD 20)
+
+# Headless check that two peers exchange messages. Run: ./build/net_selftest
+add_executable(net_selftest tests/net_selftest.cpp)
+target_link_libraries(net_selftest PRIVATE Boost::asio Boost::thread)
+set_property(TARGET net_selftest PROPERTY CXX_STANDARD 20)
