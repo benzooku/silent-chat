@@ -39,8 +39,8 @@ set(IMGUI_SOURCES
     imgui/misc/cpp/imgui_stdlib.h
 )
 
-# main.cpp #includes the networking .cpp files directly. Compiling them here as
-# well would define every class in two translation units.
+# The networking code is header-only and pulled in by main.cpp, so listing it
+# here as well would define every class in two translation units.
 set(SOURCES
     src/main.cpp
 )

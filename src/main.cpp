@@ -1,10 +1,10 @@
 #include "resources.h"
-#include "message.cpp"
-#include "connection.cpp"
+#include "message.hpp"
+#include "connection.hpp"
 
 
 #include "gui/imgui_resources.hpp"
-#include "gui/chat.cpp"
+#include "gui/chat.hpp"
 
 #include <fstream>
 

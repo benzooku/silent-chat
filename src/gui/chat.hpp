@@ -1,5 +1,5 @@
 #include "imgui_resources.hpp"
-#include "../connection.cpp"
+#include "../connection.hpp"
 #include "../resources.h"
 
 #include <mutex>

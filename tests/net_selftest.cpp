@@ -1,6 +1,6 @@
 // Headless proof that two Connection instances exchange text over loopback.
 // Exercises the same code path the GUI uses: setPeer + sendText + drain.
-#include "../src/connection.cpp"
+#include "../src/connection.hpp"
 
 #include <cassert>
 #include <iostream>

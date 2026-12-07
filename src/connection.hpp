@@ -1,6 +1,6 @@
 #pragma once
 #include "resources.h"
-#include "message.cpp"
+#include "message.hpp"
 
 #include <chrono>
 #include <deque>
